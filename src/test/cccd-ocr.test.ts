@@ -9,7 +9,21 @@ import {
   checkCccdBackOcrQuality,
   checkBhytOcrQuality,
   normalizeOcrGender,
+  parseDdMmYyyyToIso,
 } from "@/lib/cccd-ocr";
+
+describe("parseDdMmYyyyToIso", () => {
+  it("converts dd/mm/yyyy to yyyy-mm-dd for HTML date inputs", () => {
+    expect(parseDdMmYyyyToIso("21/03/1989")).toBe("1989-03-21");
+    expect(parseDdMmYyyyToIso("1/3/1989")).toBe("1989-03-01");
+  });
+
+  it("passes through ISO dates and rejects invalid", () => {
+    expect(parseDdMmYyyyToIso("1989-03-21")).toBe("1989-03-21");
+    expect(parseDdMmYyyyToIso("")).toBe("");
+    expect(parseDdMmYyyyToIso("not-a-date")).toBe("");
+  });
+});
 
 describe("normalizeOcrGender", () => {
   it("should map Nam and male to Nam", () => {

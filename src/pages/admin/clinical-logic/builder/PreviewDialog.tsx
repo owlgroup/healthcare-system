@@ -1,6 +1,6 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { QuestionnaireSection } from "@/types/questionnaire";
-import { getScaleBounds } from "@/lib/questionnaire-scoring";
+import { getScaleBounds, parseMatrixAxes } from "@/lib/questionnaire-scoring";
 import { QUESTION_TYPE_LABELS, SECTION_ROLE_LABELS } from "@/types/questionnaire";
 
 type Props = {
@@ -38,7 +38,8 @@ export default function PreviewDialog({ open, onClose, name, sections }: Props) 
                         <p className="mt-1 text-xs text-muted-foreground">Thang {min}–{max}</p>
                       );
                     })()}
-                    {q.type !== "SCALE" && q.options.length > 0 && (
+                    {q.type === "GRID_MATRIX" && <MatrixPreview config={q.config} />}
+                    {(q.type === "SINGLE_CHOICE" || q.type === "MULTIPLE_CHOICE") && q.options.length > 0 && (
                       <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
                         {q.options.map((o) => (
                           <li key={o.id}>· {o.label || "(lựa chọn)"} {o.score != null && `(${o.score} điểm)`}</li>
@@ -54,5 +55,42 @@ export default function PreviewDialog({ open, onClose, name, sections }: Props) 
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function MatrixPreview({ config }: { config: Record<string, unknown> }) {
+  const { rows, cols } = parseMatrixAxes(config);
+
+  if (rows.length === 0 || cols.length === 0) {
+    return (
+      <p className="mt-1 text-xs text-muted-foreground italic">Chưa cấu hình hàng/cột cho bảng ma trận.</p>
+    );
+  }
+
+  return (
+    <div className="mt-2 overflow-x-auto">
+      <table className="w-full min-w-[240px] border-collapse text-xs text-muted-foreground">
+        <thead>
+          <tr>
+            <th className="border border-border/40 p-1.5 text-left font-medium" />
+            {cols.map((col) => (
+              <th key={col} className="border border-border/40 p-1.5 text-center font-medium whitespace-nowrap">
+                {col}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row}>
+              <td className="border border-border/40 p-1.5 font-medium text-foreground whitespace-nowrap">{row}</td>
+              {cols.map((col) => (
+                <td key={col} className="border border-border/40 p-1.5 text-center">○</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

@@ -12,9 +12,15 @@ import {
 import { getAdminClient } from "../_shared/supabase-admin.ts";
 
 const PROFILE_OTP_LOCK_PREFIX = "profile_otp_lock:";
+const PROFILE_OTP_COOLDOWN_PREFIX = "profile_otp_cooldown:";
+const PROFILE_OTP_COOLDOWN_SECONDS = 60;
 
 function profileOtpLockKey(email: string): string {
   return `${PROFILE_OTP_LOCK_PREFIX}${email.toLowerCase()}`;
+}
+
+function profileOtpCooldownKey(email: string): string {
+  return `${PROFILE_OTP_COOLDOWN_PREFIX}${email.toLowerCase()}`;
 }
 
 function getBearerToken(req: Request): string | null {
@@ -73,8 +79,21 @@ Deno.serve(async (req) => {
       return jsonResponse(
         {
           error: "OTP_LOCKED",
+          message: "Tài khoản tạm khóa do nhập sai OTP nhiều lần",
+          retryAfterSeconds: retryAfter > 0 ? retryAfter : OTP_TTL_SECONDS,
+        },
+        429,
+      );
+    }
+
+    const cooldown = await redis.get(profileOtpCooldownKey(email));
+    if (cooldown) {
+      const retryAfter = await redis.ttl(profileOtpCooldownKey(email));
+      return jsonResponse(
+        {
+          error: "OTP_COOLDOWN",
           message: "Vui lòng chờ trước khi gửi lại OTP",
-          retryAfterSeconds: retryAfter > 0 ? retryAfter : 60,
+          retryAfterSeconds: retryAfter > 0 ? retryAfter : PROFILE_OTP_COOLDOWN_SECONDS,
         },
         429,
       );
@@ -100,7 +119,10 @@ Deno.serve(async (req) => {
       );
     }
 
-    await redis.set(profileOtpLockKey(email), "1", { ex: 60 });
+    // Resend cooldown only — must NOT share the lock key used by verify
+    await redis.set(profileOtpCooldownKey(email), "1", {
+      ex: PROFILE_OTP_COOLDOWN_SECONDS,
+    });
 
     await writeAuditLog(admin, {
       eventType: "PROFILE_UNLOCK_OTP_SENT",

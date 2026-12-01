@@ -162,7 +162,10 @@ const AccountPersonalPage = () => {
       toast.success("Đã gửi mã OTP tới email của bạn");
     } catch (e) {
       if (e instanceof ProfileOtpError) {
-        if (e.code === "OTP_LOCKED" && e.retryAfterSeconds) {
+        if (
+          (e.code === "OTP_LOCKED" || e.code === "OTP_COOLDOWN") &&
+          e.retryAfterSeconds
+        ) {
           toast.error(`Vui lòng chờ ${e.retryAfterSeconds} giây trước khi gửi lại`);
         } else {
           toast.error(e.message);
@@ -486,9 +489,7 @@ const AccountPersonalPage = () => {
             <Button
               className="min-w-[160px] bg-teal-600 hover:bg-teal-700"
               onClick={() => {
-                toast.info("Tính năng đang phát triển", {
-                  description: "Chức năng tạo hồ sơ sẽ sớm được cập nhật.",
-                });
+                window.location.href = "/ocr-profile";
               }}
             >
               Tạo hồ sơ

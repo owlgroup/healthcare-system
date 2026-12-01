@@ -1,4 +1,5 @@
 import type { QuestionnaireSection } from "@/types/questionnaire";
+import { parseMatrixAxes } from "@/lib/questionnaire-scoring";
 
 const CHOICE_TYPES = new Set(["SINGLE_CHOICE", "MULTIPLE_CHOICE"]);
 
@@ -22,6 +23,10 @@ function questionCompleteness(q: QuestionnaireSection["questions"][number]): num
     if (!optionsOk) return 0.5;
     const skipOk = q.skip_logic.length === 0 || q.skip_logic.every((r) => r.target_id);
     return skipOk ? 1 : 0.75;
+  }
+  if (q.type === "GRID_MATRIX") {
+    const { rows, cols } = parseMatrixAxes(q.config);
+    return rows.length > 0 && cols.length > 0 ? 1 : 0.5;
   }
   return 1;
 }

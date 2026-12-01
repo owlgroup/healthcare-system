@@ -17,8 +17,13 @@ import {
   buildInitialAnswers,
   flattenQuestions,
   getScaleBounds,
+  isAnswerMissing,
+  isMatrixAnswer,
+  parseMatrixAxes,
   parseStoredAnswer,
   type AnswerState,
+  type AnswerValue,
+  type MatrixAnswer,
 } from '@/lib/questionnaire-scoring';
 import type { QuestionnaireQuestion, QuestionnaireWithSections } from '@/types/questionnaire';
 
@@ -62,17 +67,12 @@ export default function QuestionnaireFillForm({ assignment, onSubmitted }: Props
     }
   }
 
-  function setAnswer(questionId: string, value: string | string[] | number) {
+  function setAnswer(questionId: string, value: AnswerValue) {
     setAnswers((prev) => ({ ...prev, [questionId]: value }));
   }
 
   async function handleSubmit() {
-    const missing = allQuestions.filter((q) => {
-      const v = answers[q.id];
-      if (v === undefined || v === '') return true;
-      if (Array.isArray(v) && v.length === 0) return true;
-      return false;
-    });
+    const missing = allQuestions.filter((q) => isAnswerMissing(q, answers[q.id]));
     if (missing.length > 0) {
       toast.error(`Vui lòng trả lời đủ ${missing.length} câu hỏi còn lại.`);
       return;
@@ -156,9 +156,9 @@ function QuestionField({
 }: {
   index: number;
   question: QuestionnaireQuestion;
-  value: string | string[] | number | undefined;
+  value: AnswerValue | undefined;
   readOnly: boolean;
-  onChange: (v: string | string[] | number) => void;
+  onChange: (v: AnswerValue) => void;
 }) {
   const parsed = value !== undefined ? parseStoredAnswer(value) : undefined;
 
@@ -244,8 +244,89 @@ function QuestionField({
       )}
 
       {question.type === 'GRID_MATRIX' && (
-        <p className="text-[11px] text-muted-foreground italic">Loại bảng matrix chưa hỗ trợ trên màn khám.</p>
+        <MatrixQuestionInput
+          question={question}
+          value={isMatrixAnswer(parsed) ? parsed : undefined}
+          readOnly={readOnly}
+          onChange={onChange}
+        />
       )}
+    </div>
+  );
+}
+
+function MatrixQuestionInput({
+  question,
+  value,
+  readOnly,
+  onChange,
+}: {
+  question: QuestionnaireQuestion;
+  value: MatrixAnswer | undefined;
+  readOnly: boolean;
+  onChange: (v: MatrixAnswer) => void;
+}) {
+  const { rows, cols } = parseMatrixAxes(question.config);
+  const current = value ?? {};
+
+  if (rows.length === 0 || cols.length === 0) {
+    return (
+      <p className="text-[11px] text-muted-foreground italic">
+        Bảng ma trận chưa được cấu hình hàng/cột.
+      </p>
+    );
+  }
+
+  function selectCell(row: string, col: string) {
+    if (readOnly) return;
+    onChange({ ...current, [row]: col });
+  }
+
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[280px] border-collapse text-xs">
+        <thead>
+          <tr>
+            <th className="border-b border-border/50 p-1.5 text-left font-medium text-muted-foreground" />
+            {cols.map((col) => (
+              <th
+                key={col}
+                className="border-b border-border/50 p-1.5 text-center font-medium text-muted-foreground whitespace-nowrap"
+              >
+                {col}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row}>
+              <td className="border-b border-border/30 p-1.5 font-medium text-foreground align-middle whitespace-nowrap">
+                {row}
+              </td>
+              {cols.map((col) => {
+                const inputId = `${question.id}-${row}-${col}`;
+                const checked = current[row] === col;
+                return (
+                  <td key={col} className="border-b border-border/30 p-1.5 text-center align-middle">
+                    <input
+                      type="radio"
+                      id={inputId}
+                      name={`${question.id}-${row}`}
+                      value={col}
+                      checked={checked}
+                      disabled={readOnly}
+                      onChange={() => selectCell(row, col)}
+                      className="h-3.5 w-3.5 accent-primary cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                      aria-label={`${row}: ${col}`}
+                    />
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -257,7 +338,7 @@ function ScaleQuestionInput({
   onChange,
 }: {
   question: QuestionnaireQuestion;
-  value: string | string[] | number | undefined;
+  value: AnswerValue | undefined;
   readOnly: boolean;
   onChange: (v: number) => void;
 }) {
