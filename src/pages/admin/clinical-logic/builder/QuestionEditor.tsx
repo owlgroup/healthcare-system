@@ -72,6 +72,33 @@ export default function QuestionEditor({
       });
       return;
     }
+    if (nextType === "GRID_MATRIX") {
+      onChange({
+        ...question,
+        type: nextType,
+        options: [],
+        skip_logic: [],
+        config: {
+          rows: typeof question.config.rows === "string" ? question.config.rows : "",
+          cols: typeof question.config.cols === "string" ? question.config.cols : "",
+        },
+      });
+      return;
+    }
+    if (question.type === "GRID_MATRIX") {
+      const { rows: _rows, cols: _cols, ...restConfig } = question.config;
+      onChange({
+        ...question,
+        type: nextType,
+        config: restConfig,
+        options: CHOICE_TYPES.includes(nextType)
+          ? question.options.length > 0
+            ? question.options
+            : [{ id: newId(), label: "", score: 0 }, { id: newId(), label: "", score: 1 }]
+          : question.options,
+      });
+      return;
+    }
     patch({ type: nextType });
   }
 

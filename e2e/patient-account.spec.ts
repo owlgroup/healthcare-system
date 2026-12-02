@@ -146,6 +146,6 @@ test.describe("Patient account hub", () => {
     await mockPatientSession(page);
     await page.goto("/account/personal");
     await expect(page.getByText("Chưa có dữ liệu")).toBeVisible();
-    await expect(page.getByRole("link", { name: "Tạo hồ sơ bằng AI" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Tạo hồ sơ" })).toBeVisible();
   });
 });

@@ -3,7 +3,8 @@
  */
 
 import { supabase } from '@/lib/supabase';
-import type { QuestionnaireAnswerPayload } from '@/lib/questionnaire-scoring';
+import type { AnswerValue, QuestionnaireAnswerPayload } from '@/lib/questionnaire-scoring';
+import { isMatrixAnswer, parseStoredAnswer } from '@/lib/questionnaire-scoring';
 
 export type QuestionnaireAssignment = {
   id: string;
@@ -158,7 +159,7 @@ export async function submitQuestionnaireResponse(
   return data as string;
 }
 
-export async function getAssignmentAnswers(assignmentId: string): Promise<Record<string, string | string[] | number>> {
+export async function getAssignmentAnswers(assignmentId: string): Promise<Record<string, AnswerValue>> {
   const { data: response, error: respErr } = await supabase
     .from('questionnaire_responses')
     .select('id')
@@ -175,13 +176,14 @@ export async function getAssignmentAnswers(assignmentId: string): Promise<Record
 
   if (error) throw new Error(error.message);
 
-  const out: Record<string, string | string[] | number> = {};
+  const out: Record<string, AnswerValue> = {};
   for (const row of rows ?? []) {
     const qid = String(row.question_id);
     const val = row.answer_value;
     if (typeof val === 'number') out[qid] = val;
     else if (Array.isArray(val)) out[qid] = val.map(String);
-    else if (typeof val === 'string') out[qid] = val;
+    else if (typeof val === 'string') out[qid] = parseStoredAnswer(val);
+    else if (isMatrixAnswer(val)) out[qid] = val;
     else if (val != null) out[qid] = String(val);
   }
   return out;

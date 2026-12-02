@@ -33,10 +33,11 @@ import { useMyPatientProfile, hasPatientRecord } from '@/hooks/useMyPatientProfi
 import type { PatientPortalDetail } from '@/types/patient-portal';
 import {
   fetchOcrSingle,
+  parseDdMmYyyyToIso,
   type CccdOcrResponse,
   type BhytOcrResponse,
 } from '@/lib/cccd-ocr';
-import { sanitizeSensitiveDisplay } from '@/lib/crypto';
+import { encryptRow, sanitizeSensitiveDisplay } from '@/lib/crypto';
 import { sendProfileOtp, verifyProfileOtp, ProfileOtpError } from '@/lib/profile-otp-api';
 import { supabase } from '@/lib/supabase';
 
@@ -260,6 +261,10 @@ export default function OcrProfile() {
   }
 
   async function handleUnlockForEdit() {
+    if (!profileExists) {
+      handleStartCreate();
+      return;
+    }
     if (isUnlocked) {
       setIsEditing(true);
       setEditProfile(profile);
@@ -269,59 +274,101 @@ export default function OcrProfile() {
     await handleSendOtp();
   }
 
+  function handleStartCreate() {
+    const seed: ProfileData = {
+      ...EMPTY_PROFILE,
+      email: session?.user?.email ?? '',
+      phone: profile.phone || '',
+    };
+    setEditProfile(seed);
+    setIsUnlocked(true);
+    setIsEditing(true);
+  }
+
   function handleCancelEdit() {
     setIsEditing(false);
     setEditProfile(profile);
   }
 
-  async function handleSaveEdit() {
-    if (!patientProfile?.id) {
-      toast.error('Không tìm thấy hồ sơ');
+  function buildPatientFieldsFromEdit() {
+    const nameParts = editProfile.fullName.trim().split(/\s+/);
+    const legalLastName = nameParts[0] || '';
+    const legalFirstName = nameParts.slice(1).join(' ') || '';
+
+    return {
+      legal_last_name: legalLastName,
+      legal_first_name: legalFirstName,
+      phone_number: editProfile.phone,
+      email_address: editProfile.email,
+      date_of_birth: editProfile.dob || null,
+      preferred_pronouns: editProfile.pronoun,
+      id_number: editProfile.cccdNumber,
+      id_expiration_date: editProfile.cccdExpiry || null,
+      residential_address: editProfile.address,
+      id_issued_date: editProfile.issueDate || null,
+      id_issuer: editProfile.issuePlace,
+      insurance_provider: editProfile.bhytProvider,
+      member_id: editProfile.bhytNumber,
+      group_number: editProfile.bhytGroup,
+      bhyt_name: editProfile.bhytName,
+      bhyt_dob: editProfile.bhytDob || null,
+      bhyt_gender: editProfile.bhytGender,
+      bhyt_kcb_code: editProfile.bhytKcbCode,
+      bhyt_kcb: editProfile.bhytHospital,
+      bhyt_valid_from: editProfile.bhytValidFrom || null,
+      bhyt_five_year: editProfile.bhyt5Year || null,
+      updated_at: new Date().toISOString(),
+    };
+  }
+
+  async function persistPatientProfile(): Promise<void> {
+    const fields = buildPatientFieldsFromEdit();
+    const encryptedFields = await encryptRow(fields, 'patient');
+
+    if (patientProfile?.id) {
+      const { error } = await supabase
+        .from('patient')
+        .update(encryptedFields)
+        .eq('id', patientProfile.id);
+      if (error) throw error;
       return;
     }
 
+    const userId = session?.user?.id;
+    if (!userId) {
+      throw new Error('Phiên đăng nhập hết hạn');
+    }
+
+    const now = new Date().toISOString();
+    const payload = await encryptRow(
+      {
+        ...fields,
+        user_id: userId,
+        status: 'UNVERIFIED',
+        created_by: userId,
+        created_by_role: 'patient',
+        submitted_at: now,
+        consent_accepted: true,
+      },
+      'patient',
+    );
+    const { error } = await supabase.from('patient').upsert(payload, {
+      onConflict: 'user_id',
+    });
+    if (error) throw error;
+  }
+
+  async function handleSaveEdit() {
     try {
-      // Split fullName into legal_last_name and legal_first_name (Vietnamese format: Họ + Tên)
-      const nameParts = editProfile.fullName.trim().split(/\s+/);
-      const legalLastName = nameParts[0] || '';
-      const legalFirstName = nameParts.slice(1).join(' ') || '';
-
-      const { error } = await supabase
-        .from('patient')
-        .update({
-          legal_last_name: legalLastName,
-          legal_first_name: legalFirstName,
-          phone_number: editProfile.phone,
-          email_address: editProfile.email,
-          date_of_birth: editProfile.dob || null,
-          preferred_pronouns: editProfile.pronoun,
-          id_number: editProfile.cccdNumber,
-          id_expiration_date: editProfile.cccdExpiry || null,
-          residential_address: editProfile.address,
-          id_issued_date: editProfile.issueDate || null,
-          id_issuer: editProfile.issuePlace,
-          insurance_provider: editProfile.bhytProvider,
-          member_id: editProfile.bhytNumber,
-          group_number: editProfile.bhytGroup,
-          bhyt_name: editProfile.bhytName,
-          bhyt_dob: editProfile.bhytDob || null,
-          bhyt_gender: editProfile.bhytGender,
-          bhyt_kcb_code: editProfile.bhytKcbCode,
-          bhyt_kcb: editProfile.bhytHospital,
-          bhyt_valid_from: editProfile.bhytValidFrom || null,
-          bhyt_five_year: editProfile.bhyt5Year || null,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', patientProfile.id);
-
-      if (error) throw error;
-
+      await persistPatientProfile();
       toast.success('Đã lưu hồ sơ thành công!');
       setIsEditing(false);
       refetch();
     } catch (e) {
       console.error('Save error:', e);
-      toast.error('Không thể lưu hồ sơ');
+      toast.error(e instanceof Error && e.message === 'Phiên đăng nhập hết hạn'
+        ? e.message
+        : 'Không thể lưu hồ sơ');
     }
   }
 
@@ -342,9 +389,12 @@ export default function OcrProfile() {
         setShowOtpModal(true);
       }
       toast.success('Đã gửi mã OTP tới email của bạn');
-    } catch (e) {
+      } catch (e) {
       if (e instanceof ProfileOtpError) {
-        if (e.code === 'OTP_LOCKED' && e.retryAfterSeconds) {
+        if (
+          (e.code === 'OTP_LOCKED' || e.code === 'OTP_COOLDOWN') &&
+          e.retryAfterSeconds
+        ) {
           toast.error(`Vui lòng chờ ${e.retryAfterSeconds} giây trước khi gửi lại`);
         } else {
           toast.error(e.message);
@@ -469,9 +519,11 @@ export default function OcrProfile() {
             if (result.parsed) {
               if (result.parsed.id) updates.cccdNumber = result.parsed.id;
               if (result.parsed.name) updates.fullName = result.parsed.name;
-              if (result.parsed.dob) updates.dob = result.parsed.dob;
+              const dobIso = parseDdMmYyyyToIso(result.parsed.dob ?? '');
+              if (dobIso) updates.dob = dobIso;
               if (result.parsed.address) updates.address = result.parsed.address;
-              if (result.parsed.expiry) updates.cccdExpiry = result.parsed.expiry;
+              const expiryIso = parseDdMmYyyyToIso(result.parsed.expiry ?? '');
+              if (expiryIso) updates.cccdExpiry = expiryIso;
             }
           } catch {
             errorCount++;
@@ -498,7 +550,8 @@ export default function OcrProfile() {
             if (result.parsed) {
               if (result.parsed.issued) {
                 const parts = result.parsed.issued.split('\n');
-                if (parts[0]) updates.issueDate = parts[0];
+                const issuedIso = parseDdMmYyyyToIso(parts[0] ?? '');
+                if (issuedIso) updates.issueDate = issuedIso;
                 if (parts[1]) updates.issuePlace = parts[1];
               }
             }
@@ -527,12 +580,15 @@ export default function OcrProfile() {
             if (result.parsed) {
               if (result.parsed.id) updates.bhytNumber = result.parsed.id;
               if (result.parsed.name) updates.bhytName = result.parsed.name;
-              if (result.parsed.dob) updates.bhytDob = result.parsed.dob;
+              const bhytDobIso = parseDdMmYyyyToIso(result.parsed.dob ?? '');
+              if (bhytDobIso) updates.bhytDob = bhytDobIso;
               if (result.parsed.gender) updates.bhytGender = result.parsed.gender;
               if (result.parsed.kcb) updates.bhytHospital = result.parsed.kcb;
               if (result.parsed.kcb_code) updates.bhytKcbCode = result.parsed.kcb_code;
-              if (result.parsed.valid_from) updates.bhytValidFrom = result.parsed.valid_from;
-              if (result.parsed.five_year) updates.bhyt5Year = result.parsed.five_year;
+              const validFromIso = parseDdMmYyyyToIso(result.parsed.valid_from ?? '');
+              if (validFromIso) updates.bhytValidFrom = validFromIso;
+              const fiveYearIso = parseDdMmYyyyToIso(result.parsed.five_year ?? '');
+              if (fiveYearIso) updates.bhyt5Year = fiveYearIso;
             }
           } catch {
             errorCount++;
@@ -573,9 +629,11 @@ export default function OcrProfile() {
         const updates: Partial<ProfileData> = {};
         if (result.parsed.id) updates.cccdNumber = result.parsed.id;
         if (result.parsed.name) updates.fullName = result.parsed.name;
-        if (result.parsed.dob) updates.dob = result.parsed.dob;
+        const dobIso = parseDdMmYyyyToIso(result.parsed.dob ?? '');
+        if (dobIso) updates.dob = dobIso;
         if (result.parsed.address) updates.address = result.parsed.address;
-        if (result.parsed.expiry) updates.cccdExpiry = result.parsed.expiry;
+        const expiryIso = parseDdMmYyyyToIso(result.parsed.expiry ?? '');
+        if (expiryIso) updates.cccdExpiry = expiryIso;
         setEditProfile((p) => ({ ...p, ...updates }));
         toast.success('OCR CCCD mặt trước thành công!');
       }
@@ -604,7 +662,8 @@ export default function OcrProfile() {
         const updates: Partial<ProfileData> = {};
         if (result.parsed.issued) {
           const parts = result.parsed.issued.split('\n');
-          if (parts[0]) updates.issueDate = parts[0];
+          const issuedIso = parseDdMmYyyyToIso(parts[0] ?? '');
+          if (issuedIso) updates.issueDate = issuedIso;
           if (parts[1]) updates.issuePlace = parts[1];
         }
         setEditProfile((p) => ({ ...p, ...updates }));
@@ -635,12 +694,15 @@ export default function OcrProfile() {
         const updates: Partial<ProfileData> = {};
         if (result.parsed.id) updates.bhytNumber = result.parsed.id;
         if (result.parsed.name) updates.bhytName = result.parsed.name;
-        if (result.parsed.dob) updates.bhytDob = result.parsed.dob;
+        const bhytDobIso = parseDdMmYyyyToIso(result.parsed.dob ?? '');
+        if (bhytDobIso) updates.bhytDob = bhytDobIso;
         if (result.parsed.gender) updates.bhytGender = result.parsed.gender;
         if (result.parsed.kcb) updates.bhytHospital = result.parsed.kcb;
         if (result.parsed.kcb_code) updates.bhytKcbCode = result.parsed.kcb_code;
-        if (result.parsed.valid_from) updates.bhytValidFrom = result.parsed.valid_from;
-        if (result.parsed.five_year) updates.bhyt5Year = result.parsed.five_year;
+        const validFromIso = parseDdMmYyyyToIso(result.parsed.valid_from ?? '');
+        if (validFromIso) updates.bhytValidFrom = validFromIso;
+        const fiveYearIso = parseDdMmYyyyToIso(result.parsed.five_year ?? '');
+        if (fiveYearIso) updates.bhyt5Year = fiveYearIso;
         setEditProfile((p) => ({ ...p, ...updates }));
         toast.success('OCR BHYT thành công!');
       }
@@ -652,53 +714,17 @@ export default function OcrProfile() {
   }
 
   async function handleSaveProfile() {
-    if (!patientProfile?.id) {
-      toast.error('Không tìm thấy hồ sơ');
-      return;
-    }
-
     try {
-      // Split fullName into legal_last_name and legal_first_name (Vietnamese format: Họ + Tên)
-      const nameParts = editProfile.fullName.trim().split(/\s+/);
-      const legalLastName = nameParts[0] || '';
-      const legalFirstName = nameParts.slice(1).join(' ') || '';
-
-      const { error } = await supabase
-        .from('patient')
-        .update({
-          legal_last_name: legalLastName,
-          legal_first_name: legalFirstName,
-          phone_number: editProfile.phone,
-          email_address: editProfile.email,
-          date_of_birth: editProfile.dob || null,
-          preferred_pronouns: editProfile.pronoun,
-          id_number: editProfile.cccdNumber,
-          id_expiration_date: editProfile.cccdExpiry || null,
-          residential_address: editProfile.address,
-          id_issued_date: editProfile.issueDate || null,
-          id_issuer: editProfile.issuePlace,
-          insurance_provider: editProfile.bhytProvider,
-          member_id: editProfile.bhytNumber,
-          group_number: editProfile.bhytGroup,
-          bhyt_name: editProfile.bhytName,
-          bhyt_dob: editProfile.bhytDob || null,
-          bhyt_gender: editProfile.bhytGender,
-          bhyt_kcb_code: editProfile.bhytKcbCode,
-          bhyt_kcb: editProfile.bhytHospital,
-          bhyt_valid_from: editProfile.bhytValidFrom || null,
-          bhyt_five_year: editProfile.bhyt5Year || null,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', patientProfile.id);
-
-      if (error) throw error;
-
+      await persistPatientProfile();
       toast.success('Đã lưu hồ sơ thành công!');
       setMode('view');
+      setIsEditing(false);
       refetch();
     } catch (e) {
       console.error('Save error:', e);
-      toast.error('Không thể lưu hồ sơ');
+      toast.error(e instanceof Error && e.message === 'Phiên đăng nhập hết hạn'
+        ? e.message
+        : 'Không thể lưu hồ sơ');
     }
   }
 
@@ -728,6 +754,7 @@ export default function OcrProfile() {
                 setEditProfile={setEditProfile}
                 onUnlock={handleUnlockForView}
                 onEdit={handleUnlockForEdit}
+                onCreate={handleStartCreate}
                 onCancelEdit={handleCancelEdit}
                 onSaveEdit={handleSaveEdit}
                 sendingOtp={sendingOtp}
@@ -914,6 +941,7 @@ function ViewMode({
   setEditProfile,
   onUnlock,
   onEdit,
+  onCreate,
   onCancelEdit,
   onSaveEdit,
   sendingOtp,
@@ -942,6 +970,7 @@ function ViewMode({
   setEditProfile: React.Dispatch<React.SetStateAction<ProfileData>>;
   onUnlock: () => void;
   onEdit: () => void;
+  onCreate: () => void;
   onCancelEdit: () => void;
   onSaveEdit: () => void;
   sendingOtp: boolean;
@@ -1005,6 +1034,14 @@ function ViewMode({
                 Lưu hồ sơ
               </button>
             </>
+          ) : !profileExists ? (
+            <button
+              onClick={onCreate}
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-[10px] text-[14px] font-bold shadow-sm transition-colors cursor-pointer"
+            >
+              <User className="h-4 w-4" />
+              Tạo hồ sơ
+            </button>
           ) : (
             <>
               <button

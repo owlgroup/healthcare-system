@@ -201,7 +201,10 @@ const AccountAddressPage = () => {
       toast.success("Đã gửi mã OTP tới email của bạn");
     } catch (e) {
       if (e instanceof ProfileOtpError) {
-        if (e.code === "OTP_LOCKED" && e.retryAfterSeconds) {
+        if (
+          (e.code === "OTP_LOCKED" || e.code === "OTP_COOLDOWN") &&
+          e.retryAfterSeconds
+        ) {
           toast.error(`Vui lòng chờ ${e.retryAfterSeconds} giây trước khi gửi lại`);
         } else {
           toast.error(e.message);
