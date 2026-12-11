@@ -38,6 +38,8 @@ import {
   type BhytOcrResponse,
 } from '@/lib/cccd-ocr';
 import { encryptRow, sanitizeSensitiveDisplay } from '@/lib/crypto';
+import { cccdFingerprint } from '@/lib/cccd-fingerprint';
+import { checkPatientDuplicate } from '@/lib/duplicate-check';
 import { sendProfileOtp, verifyProfileOtp, ProfileOtpError } from '@/lib/profile-otp-api';
 import { supabase } from '@/lib/supabase';
 
@@ -323,7 +325,22 @@ export default function OcrProfile() {
 
   async function persistPatientProfile(): Promise<void> {
     const fields = buildPatientFieldsFromEdit();
+    const userId = session?.user?.id;
+    if (!userId) {
+      throw new Error('Phiên đăng nhập hết hạn');
+    }
+
+    const dup = await checkPatientDuplicate(supabase, {
+      cccd: fields.id_number || undefined,
+      excludeUserId: userId,
+    });
+    if (dup.cccdMatchId && dup.cccdMatchId !== patientProfile?.id) {
+      throw new Error('Trùng số CCCD — không thể lưu hồ sơ.');
+    }
+
+    const idNumberHash = await cccdFingerprint(fields.id_number);
     const encryptedFields = await encryptRow(fields, 'patient');
+    encryptedFields.id_number_hash = idNumberHash;
 
     if (patientProfile?.id) {
       const { error } = await supabase
@@ -332,11 +349,6 @@ export default function OcrProfile() {
         .eq('id', patientProfile.id);
       if (error) throw error;
       return;
-    }
-
-    const userId = session?.user?.id;
-    if (!userId) {
-      throw new Error('Phiên đăng nhập hết hạn');
     }
 
     const now = new Date().toISOString();
@@ -352,6 +364,7 @@ export default function OcrProfile() {
       },
       'patient',
     );
+    payload.id_number_hash = idNumberHash;
     const { error } = await supabase.from('patient').upsert(payload, {
       onConflict: 'user_id',
     });

@@ -16,11 +16,11 @@ import {
   recordFooterHint,
 } from "@/components/admin/patients/PatientRecordFormLayout";
 import DocImageLightbox from "@/components/onboarding/DocImageLightbox";
-import DuplicatePatientAlert from "@/components/common/DuplicatePatientAlert";
 import { supabase } from "@/lib/supabase";
 import { createAdminUser, listAdminRoles } from "@/lib/admin-api";
 import { adminInsertPatientProfile, staffCreatePatientProfile } from "@/lib/admin-appointment-api";
-import { checkPatientDuplicate, logDedupAudit, type DupCheckResult } from "@/lib/duplicate-check";
+import { checkPatientDuplicate, logDedupAudit } from "@/lib/duplicate-check";
+import { cccdFingerprint } from "@/lib/cccd-fingerprint";
 import { joinCccdFullName } from "@/lib/cccd-bhyt-cross-validate";
 import { useCccdBhytMismatch } from "@/hooks/useCccdBhytMismatch";
 import {
@@ -121,8 +121,6 @@ export default function AdminNewPatientDialog({ open, onClose, onSuccess, portal
   const [saving, setSaving] = useState(false);
   const [lightbox, setLightbox] = useState<{ url: string; label: string } | null>(null);
   const [errors, setErrors] = useState<Partial<Record<keyof FormData, string>>>({});
-  const [dupResult, setDupResult] = useState<DupCheckResult | null>(null);
-  const [dupBypassed, setDupBypassed] = useState(false);
 
   const {
     result: cccdBhytResult,
@@ -149,7 +147,6 @@ export default function AdminNewPatientDialog({ open, onClose, onSuccess, portal
 
   const handleClose = () => {
     setForm(empty); setErrors({});
-    setDupResult(null); setDupBypassed(false);
     setIdFile(null); setIdBackFile(null); setCardFile(null);
     setOcrFrontQuality(null); setOcrBackQuality(null); setOcrBhytQuality(null);
     ocrFillsRef.current = {};
@@ -230,90 +227,62 @@ export default function AdminNewPatientDialog({ open, onClose, onSuccess, portal
     return Object.keys(errs).length === 0;
   };
 
-  const handleSave = async (bypassReason?: string) => {
+  const handleSave = async () => {
+    if (saving) return;
     if (!validate()) { toast.error("Vui lòng điền đầy đủ các trường bắt buộc"); return; }
     if (cccdBhytBlocksSubmit) {
       toast.error("CCCD và thẻ BHYT không khớp. Vui lòng xác nhận hoặc tải lại giấy tờ.");
       return;
     }
 
+    const phone = form.phoneNumber.trim();
+    const idNumber = form.idNumber.trim();
     const fullName = `${form.legalLastName.trim()} ${form.legalFirstName.trim()}`;
-
-    if (!dupBypassed) {
-      const dup = await checkPatientDuplicate(supabase, {
-        cccd: form.idNumber.trim() || undefined,
-        phone: form.phoneNumber.trim() || undefined,
-        name: fullName,
-        dob: form.dateOfBirth.trim() || undefined,
-      });
-
-      if (dup.cccdMatchId) {
-        setDupResult(dup);
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user) {
-          await logDedupAudit(supabase, {
-            checkerUserId: user.id,
-            checkType: 'cccd',
-            normalizedValue: form.idNumber.trim(),
-            matchedPatientId: dup.cccdMatchId,
-            result: 'blocked',
-            context: 'admin_create',
-          });
-        }
-        toast.error('Trùng số CCCD — không thể tạo hồ sơ mới.');
-        return;
-      }
-
-      if (dup.phoneMatchId || dup.nameDobMatchId) {
-        if (!bypassReason) {
-          setDupResult(dup);
-          return;
-        }
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user) {
-          const checkType = dup.phoneMatchId ? 'phone' as const : 'name_dob' as const;
-          await logDedupAudit(supabase, {
-            checkerUserId: user.id,
-            checkType,
-            normalizedValue: checkType === 'phone' ? form.phoneNumber.trim() : fullName,
-            matchedPatientId: dup.phoneMatchId ?? dup.nameDobMatchId,
-            result: 'bypassed',
-            context: 'admin_create',
-            bypassReason,
-          });
-        }
-        setDupBypassed(true);
-      }
-    }
 
     setSaving(true);
     try {
-      const phone = form.phoneNumber.trim();
+      // Check only on submit — toast hard-block, no inline bypass UI.
+      const dup = await checkPatientDuplicate(supabase, {
+        cccd: idNumber || undefined,
+        phone: phone || undefined,
+      });
+
+      const { data: { user } } = await supabase.auth.getUser();
+
+      if (dup.cccdMatchId) {
+        if (user) {
+          await logDedupAudit(supabase, {
+            checkerUserId: user.id,
+            checkType: "cccd",
+            normalizedValue: idNumber,
+            matchedPatientId: dup.cccdMatchId,
+            result: "blocked",
+            context: "admin_create",
+          });
+        }
+        toast.error("Trùng số CCCD — không thể tạo hồ sơ mới.");
+        return;
+      }
+
+      if (dup.phoneMatchId) {
+        if (user) {
+          await logDedupAudit(supabase, {
+            checkerUserId: user.id,
+            checkType: "phone",
+            normalizedValue: phone,
+            matchedPatientId: dup.phoneMatchId,
+            result: "blocked",
+            context: "admin_create",
+          });
+        }
+        toast.error("Trùng số điện thoại — không thể tạo hồ sơ mới.");
+        return;
+      }
 
       let profileId: string;
       let userId: string | null = null;
 
       if (portal === "provider") {
-        const idNumber = form.idNumber.trim();
-        const orFilters: string[] = [];
-        if (phone) orFilters.push(`phone_number.eq.${phone}`);
-        if (idNumber) orFilters.push(`id_number.eq.${idNumber}`);
-
-        if (orFilters.length > 0 && !dupBypassed) {
-          const { data: existing } = await supabase
-            .from("patient")
-            .select("id, legal_last_name, legal_first_name, phone_number, id_number")
-            .or(orFilters.join(","))
-            .limit(1)
-            .maybeSingle();
-
-          if (existing) {
-            const name = `${existing.legal_last_name ?? ""} ${existing.legal_first_name ?? ""}`.trim();
-            const conflict = existing.phone_number === phone ? `SĐT ${phone}` : `CCCD ${existing.id_number}`;
-            throw new Error(`Đã tồn tại hồ sơ bệnh nhân "${name}" với ${conflict}.`);
-          }
-        }
-
         // Doctors: create profile directly, no auth user required
         profileId = await staffCreatePatientProfile(
           form.legalFirstName.trim(),
@@ -333,7 +302,7 @@ export default function AdminNewPatientDialog({ open, onClose, onSuccess, portal
           : `patient_${Date.now()}@walkin.internal`;
 
         const created = await createAdminUser({
-          fullName: `${form.legalLastName.trim()} ${form.legalFirstName.trim()}`,
+          fullName,
           email: form.email.trim() || tempEmail,
           phone: phone || undefined,
           roleId: patientRole.id,
@@ -346,7 +315,7 @@ export default function AdminNewPatientDialog({ open, onClose, onSuccess, portal
           form.legalLastName.trim(),
           phone || null,
           form.dateOfBirth || null,
-          form.idNumber.trim() || null,
+          idNumber || null,
         );
       }
 
@@ -380,6 +349,7 @@ export default function AdminNewPatientDialog({ open, onClose, onSuccess, portal
 
       // 4. Upsert full profile data
       const e2n = (v: string) => v.trim() || null;
+      const idNumberPlain = e2n(form.idNumber);
       const { error: upsertErr } = await supabase.from("patient").upsert({
         id: profileId,
         user_id: userId,
@@ -389,7 +359,8 @@ export default function AdminNewPatientDialog({ open, onClose, onSuccess, portal
         phone_number: e2n(form.phoneNumber),
         email_address: e2n(form.email),
         preferred_pronouns: e2n(form.gender),
-        id_number: e2n(form.idNumber),
+        id_number: idNumberPlain,
+        id_number_hash: await cccdFingerprint(idNumberPlain),
         id_expiration_date: e2n(form.expirationDate),
         id_issued_date: e2n(form.issuedDate),
         id_issuer: e2n(form.issuer),
@@ -506,14 +477,6 @@ export default function AdminNewPatientDialog({ open, onClose, onSuccess, portal
             onConfirm={confirmCccdBhytMismatch}
           />
 
-          {dupResult && !dupBypassed && (
-            <DuplicatePatientAlert
-              result={dupResult}
-              onBypass={(reason) => void handleSave(reason)}
-              onCancel={() => setDupResult(null)}
-            />
-          )}
-
           <RecordSection title="Thông tin cá nhân">
             <F id="legalLastName" label="Họ" value={form.legalLastName} onChange={set("legalLastName")}
               placeholder="VD: Nguyễn" required error={errors.legalLastName} invalid={cccdBhytResult.nameMismatch} />
@@ -565,9 +528,18 @@ export default function AdminNewPatientDialog({ open, onClose, onSuccess, portal
           hint={footerHint}
           left={<Button variant="outline" onClick={handleClose} disabled={saving}>Hủy</Button>}
         >
-          <Button onClick={() => void handleSave()} disabled={saving || cccdBhytBlocksSubmit}>
-            {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            Tạo hồ sơ
+          <Button
+            onClick={() => void handleSave()}
+            disabled={saving || cccdBhytBlocksSubmit}
+            aria-busy={saving}
+            aria-label={saving ? "Đang tạo hồ sơ" : "Tạo hồ sơ"}
+          >
+            <span className="relative inline-flex items-center justify-center">
+              <span className={saving ? "invisible" : undefined}>Tạo hồ sơ</span>
+              {saving ? (
+                <Loader2 className="absolute h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : null}
+            </span>
           </Button>
         </RecordDialogFooter>
       </DialogContent>

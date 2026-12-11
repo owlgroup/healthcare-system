@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { OnboardingFormData, PatientOnboardingUploadFiles } from "@/hooks/useOnboardingForm";
 import { encrypt } from "@/lib/crypto";
+import { cccdFingerprint } from "@/lib/cccd-fingerprint";
 
 function sanitizeStorageSegment(fileName: string): string {
   const ascii = fileName.trim().replace(/[^\w.\-]+/g, "_");
@@ -55,11 +56,13 @@ export async function submitPatientProfile(
   // Encrypt sensitive fields before saving
   const encryptField = async (value: string | null) => value ? await encrypt(value) : null;
 
+  const idNumberPlain = emptyToNull(form.identity.idNumber);
   const row = {
     user_id: userId,
     id_document_storage_path: idPath,
     id_document_back_storage_path: idBackPath,
-    id_number: await encryptField(emptyToNull(form.identity.idNumber)),
+    id_number: await encryptField(idNumberPlain),
+    id_number_hash: await cccdFingerprint(idNumberPlain),
     id_expiration_date: emptyToNull(form.identity.expirationDate),
     residential_address: await encryptField(emptyToNull(form.identity.residentialAddress)),
     id_issued_date: emptyToNull(form.identity.issuedDate),

@@ -351,13 +351,6 @@ const PatientRecordsManagement = ({ portal }: PatientRecordsManagementProps) => 
 
   const title = portal === "admin" ? "Quản lý hồ sơ bệnh nhân" : "Hồ sơ bệnh nhân";
   const filtersActive = hasActiveFilters(filters, debouncedSearch);
-  const duplicateIdNumbers = useMemo(() => {
-    const counts = new Map<string, number>();
-    rows.forEach((row) => {
-      if (row.id_number) counts.set(row.id_number, (counts.get(row.id_number) ?? 0) + 1);
-    });
-    return new Set([...counts].filter(([, n]) => n > 1).map(([id]) => id));
-  }, [rows]);
 
   const headClass =
     "whitespace-nowrap bg-[#FAF9F8] text-[11px] font-semibold uppercase tracking-wider text-[#7A726D]";
@@ -586,7 +579,6 @@ const PatientRecordsManagement = ({ portal }: PatientRecordsManagementProps) => 
                 <TableBody>
                   {rows.map((row) => {
                     const updated = splitDateTime(row.updated_at);
-                    const duplicate = Boolean(row.id_number && duplicateIdNumbers.has(row.id_number));
                     return (
                       <TableRow
                         key={row.id}
@@ -612,13 +604,8 @@ const PatientRecordsManagement = ({ portal }: PatientRecordsManagementProps) => 
                         <TableCell className={`whitespace-nowrap py-1.5 ${MONO_CELL}`}>
                           {row.phone_number ?? "—"}
                         </TableCell>
-                        <TableCell className="whitespace-nowrap py-1.5">
-                          <div className="flex flex-col leading-tight">
-                            <span className={MONO_CELL}>{row.id_number ?? "—"}</span>
-                            {duplicate ? (
-                              <span className="text-[10.5px] font-semibold text-[#A65F00]">Trùng CCCD</span>
-                            ) : null}
-                          </div>
+                        <TableCell className={`whitespace-nowrap py-1.5 ${MONO_CELL}`}>
+                          {row.id_number ?? "—"}
                         </TableCell>
                         <TableCell
                           className={`max-w-[220px] truncate whitespace-nowrap py-1.5 ${MONO_CELL}`}
