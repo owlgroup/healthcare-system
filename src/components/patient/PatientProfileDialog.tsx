@@ -26,6 +26,7 @@ import {
   type CccdParsed,
 } from "@/lib/cccd-ocr";
 import { validateCccdRequired } from "@/lib/cccd-required";
+import { cccdFingerprint } from "@/lib/cccd-fingerprint";
 import { encryptRow, sanitizeSensitiveInput } from "@/lib/crypto";
 import { supabase } from "@/lib/supabase";
 import { formatPatientProfileStatus } from "@/config/ui-labels";
@@ -686,6 +687,7 @@ const PatientProfileDialog = ({ open, onOpenChange }: PatientProfileDialogProps)
 
     let payload: Record<string, unknown>;
     try {
+      const idNumberPlain = editData.idNumber || null;
       payload = await encryptRow(
         {
           user_id: userId,
@@ -695,7 +697,7 @@ const PatientProfileDialog = ({ open, onOpenChange }: PatientProfileDialogProps)
           phone_number: editData.phoneNumber || null,
           email_address: editData.email || null,
           preferred_pronouns: editData.pronouns || null,
-          id_number: editData.idNumber || null,
+          id_number: idNumberPlain,
           id_issuer: editData.idIssuer || null,
           id_issued_date: editData.idIssuedDate || null,
           id_expiration_date: editData.idExpirationDate || null,
@@ -707,6 +709,7 @@ const PatientProfileDialog = ({ open, onOpenChange }: PatientProfileDialogProps)
         },
         "patient",
       );
+      payload.id_number_hash = await cccdFingerprint(idNumberPlain);
     } catch (e) {
       setIsSaving(false);
       toast.error("Lưu thất bại", {

@@ -17,6 +17,8 @@ import {
   type OcrQualityResult,
 } from "@/lib/cccd-ocr";
 import { validateCccdRequired } from "@/lib/cccd-required";
+import { cccdFingerprint } from "@/lib/cccd-fingerprint";
+import { checkPatientDuplicate, logDedupAudit } from "@/lib/duplicate-check";
 import PatientRecordReviewActions from "@/components/patient-records/PatientRecordReviewActions";
 import DocImageLightbox from "@/components/onboarding/DocImageLightbox";
 import {
@@ -291,6 +293,36 @@ export default function AdminEditPatientDialog({ profileId, open, onClose, onSuc
       toast.error("CCCD và thẻ BHYT không khớp. Vui lòng xác nhận hoặc tải lại giấy tờ.");
       return;
     }
+
+    const e2n = (v: string) => v.trim() || null;
+    const idNumberPlain = e2n(form.idNumber);
+    const fullName = `${form.legalLastName.trim()} ${form.legalFirstName.trim()}`;
+    const dup = await checkPatientDuplicate(supabase, {
+      cccd: idNumberPlain || undefined,
+      phone: e2n(form.phoneNumber) || undefined,
+      name: fullName,
+      dob: e2n(form.dateOfBirth) || undefined,
+      excludeUserId: profile.user_id ?? undefined,
+    });
+    // Staff-created rows may have null user_id — ignore match on this same profile.
+    if (dup.cccdMatchId && dup.cccdMatchId !== profile.id) {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user) {
+        await logDedupAudit(supabase, {
+          checkerUserId: user.id,
+          checkType: "cccd",
+          normalizedValue: idNumberPlain ?? "",
+          matchedPatientId: dup.cccdMatchId,
+          result: "blocked",
+          context: "edit",
+        });
+      }
+      toast.error("Trùng CCCD", {
+        description: "Số CCCD này đã có hồ sơ khác trong hệ thống.",
+      });
+      return;
+    }
+
     setSaving(true);
     try {
       const userId = profile.user_id;
@@ -312,7 +344,6 @@ export default function AdminEditPatientDialog({ profileId, open, onClose, onSuc
       if (idBackFile) paths.id_document_back_storage_path = await upload(idBackFile, "identity-documents", "id_back");
       if (cardFile) paths.card_front_storage_path = await upload(cardFile, "insurance-cards", "card_front");
 
-      const e2n = (v: string) => v.trim() || null;
       const { error } = await supabase.from("patient").upsert({
         id: profile.id,
         user_id: userId,
@@ -322,7 +353,8 @@ export default function AdminEditPatientDialog({ profileId, open, onClose, onSuc
         phone_number: e2n(form.phoneNumber),
         email_address: e2n(form.email),
         preferred_pronouns: e2n(form.gender),
-        id_number: e2n(form.idNumber),
+        id_number: idNumberPlain,
+        id_number_hash: await cccdFingerprint(idNumberPlain),
         id_expiration_date: e2n(form.expirationDate),
         id_issued_date: e2n(form.issuedDate),
         id_issuer: e2n(form.issuer),

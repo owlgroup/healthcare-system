@@ -31,6 +31,8 @@ import {
   type OcrQualityResult,
 } from "@/lib/cccd-ocr";
 import { validateCccdRequired } from "@/lib/cccd-required";
+import { cccdFingerprint } from "@/lib/cccd-fingerprint";
+import { checkPatientDuplicate, logDedupAudit } from "@/lib/duplicate-check";
 
 const MAX_SIZE = 10 * 1024 * 1024;
 
@@ -234,6 +236,33 @@ export default function AdminCreateProfileDialog({
       toast.error("CCCD và thẻ BHYT không khớp. Vui lòng xác nhận hoặc tải lại giấy tờ.");
       return;
     }
+
+    const e2n = (v: string) => v.trim() || null;
+    const idNumberPlain = e2n(form.idNumber);
+    const fullName = `${form.legalLastName.trim()} ${form.legalFirstName.trim()}`;
+    const dup = await checkPatientDuplicate(supabase, {
+      cccd: idNumberPlain || undefined,
+      phone: e2n(form.phoneNumber) || undefined,
+      name: fullName,
+      dob: e2n(form.dateOfBirth) || undefined,
+      excludeUserId: patientUserId,
+    });
+    if (dup.cccdMatchId) {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user) {
+        await logDedupAudit(supabase, {
+          checkerUserId: user.id,
+          checkType: "cccd",
+          normalizedValue: idNumberPlain ?? "",
+          matchedPatientId: dup.cccdMatchId,
+          result: "blocked",
+          context: "admin_create",
+        });
+      }
+      toast.error("Trùng số CCCD — không thể tạo hồ sơ mới.");
+      return;
+    }
+
     setSaving(true);
     try {
       const ts = Date.now();
@@ -258,12 +287,11 @@ export default function AdminCreateProfileDialog({
         paths.card_front_storage_path = path;
       }
 
-      const e2n = (v: string) => v.trim() || null;
-
       const { error } = await supabase.from("patient").upsert({
         id: profileId,
         user_id: patientUserId,
-        id_number: e2n(form.idNumber),
+        id_number: idNumberPlain,
+        id_number_hash: await cccdFingerprint(idNumberPlain),
         id_expiration_date: e2n(form.expirationDate),
         residential_address: e2n(form.residentialAddress),
         id_issued_date: e2n(form.issuedDate),

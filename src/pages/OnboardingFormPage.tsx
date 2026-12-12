@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { AlertTriangle, ScanLine, ShieldCheck, XCircle } from "lucide-react";
+import { ScanLine, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import CccdBhytMismatchBanner from "@/components/onboarding/CccdBhytMismatchBanner";
 import OnboardingActions from "@/components/onboarding/OnboardingActions";
@@ -9,7 +9,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useAuth } from "@/hooks/use-auth";
 import { useCccdBhytMismatch } from "@/hooks/useCccdBhytMismatch";
 import { useOnboardingForm } from "@/hooks/useOnboardingForm";
-import { useDuplicateCheck } from "@/hooks/useDuplicateCheck";
+import { checkPatientDuplicate, logDedupAudit } from "@/lib/duplicate-check";
 import { joinCccdFullName } from "@/lib/cccd-bhyt-cross-validate";
 import {
   fetchOcrSingle,
@@ -58,13 +58,6 @@ const OnboardingFormPage = () => {
   } = useOnboardingForm();
 
   const userId = session?.user?.id;
-
-  const {
-    dupState, bypassed, checking: isDupChecking,
-    isBlocked, hasUnbypassedWarning,
-    checkCccd, checkPhone, checkNameDob, checkAll,
-    bypassPhone, bypassNameDob,
-  } = useDuplicateCheck(userId, "onboarding");
 
   const {
     result: cccdBhytResult,
@@ -300,6 +293,7 @@ const OnboardingFormPage = () => {
   };
 
   const handleSubmit = async () => {
+    if (isSubmitting) return;
     if (!validateForm()) return;
 
     if (cccdBhytBlocksSubmit) {
@@ -312,40 +306,54 @@ const OnboardingFormPage = () => {
       return;
     }
 
-    // Final duplicate check before submitting
-    const fullName = [data.personal.legalFirstName, data.personal.legalLastName]
-      .filter(Boolean).join(" ");
-    const finalDup = await checkAll({
-      cccd: data.identity.idNumber,
-      phone: data.personal.phoneNumber,
-      name: fullName,
-      dob: data.personal.dateOfBirth,
-    });
-    if (finalDup.cccdMatchId) {
-      setErrorMessage("Số CCCD đã tồn tại trong hệ thống. Không thể tạo hồ sơ mới.");
-      return;
-    }
-    if (
-      (finalDup.phoneMatchId && !bypassed.phone) ||
-      (finalDup.nameDobMatchId && !bypassed.nameDob)
-    ) {
-      setErrorMessage("Vui lòng xác nhận các cảnh báo trùng trước khi tiếp tục.");
-      return;
-    }
-
     setIsSubmitting(true);
-    const { error } = await submitPatientProfile(supabase, userId, data, uploadFiles);
-    setIsSubmitting(false);
+    try {
+      // Check only on submit — toast hard-block, no inline warnings.
+      const dup = await checkPatientDuplicate(supabase, {
+        cccd: data.identity.idNumber.trim() || undefined,
+        phone: data.personal.phoneNumber.trim() || undefined,
+        excludeUserId: userId,
+      });
 
-    if (error) {
-      setErrorMessage(error.message);
-      toast.error("Không lưu được hồ sơ", { description: error.message });
-      return;
+      if (dup.cccdMatchId) {
+        await logDedupAudit(supabase, {
+          checkerUserId: userId,
+          checkType: "cccd",
+          normalizedValue: data.identity.idNumber.trim(),
+          matchedPatientId: dup.cccdMatchId,
+          result: "blocked",
+          context: "onboarding",
+        });
+        toast.error("Trùng số CCCD — không thể tạo hồ sơ mới.");
+        return;
+      }
+
+      if (dup.phoneMatchId) {
+        await logDedupAudit(supabase, {
+          checkerUserId: userId,
+          checkType: "phone",
+          normalizedValue: data.personal.phoneNumber.trim(),
+          matchedPatientId: dup.phoneMatchId,
+          result: "blocked",
+          context: "onboarding",
+        });
+        toast.error("Trùng số điện thoại — không thể tạo hồ sơ mới.");
+        return;
+      }
+
+      const { error } = await submitPatientProfile(supabase, userId, data, uploadFiles);
+      if (error) {
+        setErrorMessage(error.message);
+        toast.error("Không lưu được hồ sơ", { description: error.message });
+        return;
+      }
+
+      toast.success("Hoàn tất đăng ký hồ sơ");
+      resetForm();
+      navigate("/account/personal");
+    } finally {
+      setIsSubmitting(false);
     }
-
-    toast.success("Hoàn tất đăng ký hồ sơ");
-    resetForm();
-    navigate("/account/personal");
   };
 
   return (
@@ -441,16 +449,10 @@ const OnboardingFormPage = () => {
               id="idNumber" type="text"
               value={data.identity.idNumber}
               onChange={(e) => { clearFieldError("idNumber"); updateIdentity({ idNumber: e.target.value }); }}
-              onBlur={() => void checkCccd(data.identity.idNumber)}
-              className={`${fieldClass} ${dupState.cccdMatchId || fieldErrors.idNumber ? fieldErrorClass : ""}`}
+              className={`${fieldClass} ${fieldErrors.idNumber ? fieldErrorClass : ""}`}
               placeholder="G-123-5678-9012"
             />
-            {dupState.cccdMatchId ? (
-              <div className="mt-1.5 flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span><strong>Trùng CCCD.</strong> Số CCCD này đã có hồ sơ trong hệ thống. Không thể tạo mới.</span>
-              </div>
-            ) : <FieldErr msg={fieldErrors.idNumber} />}
+            <FieldErr msg={fieldErrors.idNumber} />
           </div>
           <div>
             <label htmlFor="expirationDate" className={labelClass}>Ngày hết hạn<RequiredStar /></label>
@@ -494,10 +496,6 @@ const OnboardingFormPage = () => {
               id="legalFirstName" type="text"
               value={data.personal.legalFirstName}
               onChange={(e) => { clearFieldError("legalFirstName"); updatePersonal({ legalFirstName: e.target.value }); }}
-              onBlur={() => {
-                const name = [data.personal.legalFirstName, data.personal.legalLastName].filter(Boolean).join(" ");
-                void checkNameDob(name, data.personal.dateOfBirth);
-              }}
               className={`${fieldClass} ${cccdBhytResult.nameMismatch || fieldErrors.legalFirstName ? fieldErrorClass : ""}`}
               placeholder="Nhập đúng như trên giấy tờ"
             />
@@ -509,10 +507,6 @@ const OnboardingFormPage = () => {
               id="legalLastName" type="text"
               value={data.personal.legalLastName}
               onChange={(e) => { clearFieldError("legalLastName"); updatePersonal({ legalLastName: e.target.value }); }}
-              onBlur={() => {
-                const name = [data.personal.legalFirstName, data.personal.legalLastName].filter(Boolean).join(" ");
-                void checkNameDob(name, data.personal.dateOfBirth);
-              }}
               className={`${fieldClass} ${cccdBhytResult.nameMismatch || fieldErrors.legalLastName ? fieldErrorClass : ""}`}
               placeholder="Nhập đúng như trên giấy tờ"
             />
@@ -524,11 +518,7 @@ const OnboardingFormPage = () => {
               id="dateOfBirth" type="date"
               value={data.personal.dateOfBirth}
               onChange={(e) => { clearFieldError("dateOfBirth"); updatePersonal({ dateOfBirth: e.target.value }); }}
-              onBlur={() => {
-                const name = [data.personal.legalFirstName, data.personal.legalLastName].filter(Boolean).join(" ");
-                void checkNameDob(name, data.personal.dateOfBirth);
-              }}
-              className={`${fieldClass} ${cccdBhytResult.dobMismatch || fieldErrors.dateOfBirth ? fieldErrorClass : dupState.nameDobMatchId && !bypassed.nameDob ? "border-warning ring-1 ring-warning/30" : ""}`}
+              className={`${fieldClass} ${cccdBhytResult.dobMismatch || fieldErrors.dateOfBirth ? fieldErrorClass : ""}`}
             />
             <FieldErr msg={fieldErrors.dateOfBirth} />
           </div>
@@ -538,33 +528,11 @@ const OnboardingFormPage = () => {
               id="phoneNumber" type="tel"
               value={data.personal.phoneNumber}
               onChange={(e) => { clearFieldError("phoneNumber"); updatePersonal({ phoneNumber: e.target.value }); }}
-              onBlur={() => void checkPhone(data.personal.phoneNumber)}
-              className={`${fieldClass} ${dupState.phoneMatchId && !bypassed.phone ? "border-warning ring-1 ring-warning/30" : fieldErrors.phoneNumber ? fieldErrorClass : ""}`}
+              className={`${fieldClass} ${fieldErrors.phoneNumber ? fieldErrorClass : ""}`}
               placeholder="0912 345 678"
             />
-            {dupState.phoneMatchId && !bypassed.phone ? (
-              <div className="mt-1.5 flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span>
-                  <strong>Cảnh báo: </strong>Số điện thoại này đã tồn tại trong hệ thống.{" "}
-                  <button type="button" onClick={bypassPhone} className="font-semibold underline hover:no-underline">
-                    Vẫn tạo mới
-                  </button>
-                </span>
-              </div>
-            ) : <FieldErr msg={fieldErrors.phoneNumber} />}
+            <FieldErr msg={fieldErrors.phoneNumber} />
           </div>
-          {dupState.nameDobMatchId && !bypassed.nameDob ? (
-            <div className="md:col-span-2 flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span>
-                <strong>Cảnh báo: </strong>Họ tên + ngày sinh này đã khớp với một hồ sơ trong hệ thống.{" "}
-                <button type="button" onClick={bypassNameDob} className="font-semibold underline hover:no-underline">
-                  Vẫn tạo mới
-                </button>
-              </span>
-            </div>
-          ) : null}
           <div className="md:col-span-2">
             <label htmlFor="emailAddress" className={labelClass}>Địa chỉ Email<RequiredStar /></label>
             <input id="emailAddress" type="email" value={data.personal.email}
@@ -700,9 +668,9 @@ const OnboardingFormPage = () => {
 
       <OnboardingActions
         nextLabel="Gửi hồ sơ bệnh nhân"
-        onNext={handleSubmit}
-        isSubmitting={isSubmitting || isDupChecking}
-        disabled={isBlocked || hasUnbypassedWarning || cccdBhytBlocksSubmit}
+        onNext={() => void handleSubmit()}
+        isSubmitting={isSubmitting}
+        disabled={cccdBhytBlocksSubmit}
       />
     </div>
   );
