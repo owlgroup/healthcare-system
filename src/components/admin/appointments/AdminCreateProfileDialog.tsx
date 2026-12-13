@@ -161,7 +161,7 @@ export default function AdminCreateProfileDialog({
 
   const pickFile = (file: File | null, setter: (f: File | null) => void) => {
     if (!file) return;
-    if (file.size > MAX_SIZE) { toast.error("File quá lớn (tối đa 10MB)"); return; }
+    if (file.size > MAX_SIZE) return;
     setter(file);
   };
 

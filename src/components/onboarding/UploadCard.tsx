@@ -3,7 +3,12 @@ import { AlertTriangle, Camera, Edit3, Eye, ScanLine, UploadCloud } from "lucide
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import type { OcrQualityResult } from "@/lib/cccd-ocr";
-import { ID_IMAGE_TYPE_ERROR, isAllowedIdImageFile } from "@/lib/id-image-upload";
+import {
+  ID_IMAGE_SIZE_ERROR,
+  ID_IMAGE_TYPE_ERROR,
+  isAllowedIdImageFile,
+  isIdImageWithinSizeLimit,
+} from "@/lib/id-image-upload";
 import DocImageLightbox from "@/components/onboarding/DocImageLightbox";
 import {
   AlertDialog,
@@ -50,11 +55,14 @@ const UploadCard = ({
 }: UploadCardProps) => {
   const [previewUrl, setPreviewUrl] = useState<string>("");
   const [hovered, setHovered] = useState(false);
-  const [typeError, setTypeError] = useState<string | null>(null);
-  const [typeErrorOpen, setTypeErrorOpen] = useState(false);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [fileErrorDialog, setFileErrorDialog] = useState<{ title: string; description: string } | null>(
+    null,
+  );
+  const [fileErrorOpen, setFileErrorOpen] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const isImageFile = useMemo(() => Boolean(file?.type.startsWith("image/")), [file]);
-  const displayError = typeError ?? error;
+  const displayError = fileError ?? error;
 
   useEffect(() => {
     if (!file || !isImageFile) {
@@ -74,12 +82,20 @@ const UploadCard = ({
       return false;
     }
     if (!isAllowedIdImageFile(selectedFile)) {
-      setTypeError(ID_IMAGE_TYPE_ERROR);
-      setTypeErrorOpen(true);
+      setFileError(ID_IMAGE_TYPE_ERROR);
+      setFileErrorDialog({ title: "File không hợp lệ", description: ID_IMAGE_TYPE_ERROR });
+      setFileErrorOpen(true);
       toast.error(ID_IMAGE_TYPE_ERROR);
       return false;
     }
-    setTypeError(null);
+    if (!isIdImageWithinSizeLimit(selectedFile)) {
+      setFileError(ID_IMAGE_SIZE_ERROR);
+      setFileErrorDialog({ title: "File quá lớn", description: ID_IMAGE_SIZE_ERROR });
+      setFileErrorOpen(true);
+      toast.error(ID_IMAGE_SIZE_ERROR);
+      return false;
+    }
+    setFileError(null);
     onFileSelect(selectedFile);
     return true;
   };
@@ -176,7 +192,7 @@ const UploadCard = ({
           {required ? <span className="ml-0.5 text-destructive" aria-hidden="true">*</span> : null}
         </p>
         <p className="mt-3 text-xs text-muted-foreground">
-          Chỉ chấp nhận file ảnh (JPG, PNG) — tối đa 10MB
+          Chỉ chấp nhận file ảnh (JPG, JPEG, PNG) — tối đa 10MB
         </p>
       </label>
 
@@ -257,11 +273,13 @@ const UploadCard = ({
         />
       ) : null}
 
-      <AlertDialog open={typeErrorOpen} onOpenChange={setTypeErrorOpen}>
+      <AlertDialog open={fileErrorOpen} onOpenChange={setFileErrorOpen}>
         <AlertDialogContent className="z-[70]">
           <AlertDialogHeader>
-            <AlertDialogTitle>File không hợp lệ</AlertDialogTitle>
-            <AlertDialogDescription>{ID_IMAGE_TYPE_ERROR}</AlertDialogDescription>
+            <AlertDialogTitle>{fileErrorDialog?.title ?? "File không hợp lệ"}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {fileErrorDialog?.description ?? fileError}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogAction>Đã hiểu</AlertDialogAction>

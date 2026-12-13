@@ -25,7 +25,6 @@ import { submitPatientProfile } from "@/lib/patient-onboarding";
 import { supabase } from "@/lib/supabase";
 
 const pronounOptions = ["Anh/Nam", "Chị/Nữ", "Họ/Không xác định", "Khác"];
-const MAX_UPLOAD_SIZE = 10 * 1024 * 1024;
 
 const fieldClass =
   "min-h-11 w-full rounded-xl border bg-background px-4 text-base outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-primary/30";
@@ -137,10 +136,6 @@ const OnboardingFormPage = () => {
     onStore: (f: File | null) => void,
   ) => {
     if (!file) return;
-    if (file.size > MAX_UPLOAD_SIZE) {
-      setErrorMessage("File quá lớn. Vui lòng chọn file dưới 10MB.");
-      return;
-    }
     setErrorMessage("");
     onMeta(file.name);
     onStore(file);

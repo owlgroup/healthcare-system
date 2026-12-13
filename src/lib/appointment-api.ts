@@ -5,7 +5,7 @@ import type {
   BookAppointmentParams,
   Specialty,
 } from '@/types/appointment';
-import { format } from 'date-fns';
+import { eachDayOfInterval, format } from 'date-fns';
 
 export type DoctorInfo = {
   doctor_id: string;
@@ -58,6 +58,47 @@ export async function fetchSlots(
 
   if (error) throw new Error(error.message);
   return (data ?? []) as AppointmentSlot[];
+}
+
+export async function fetchSlotsInRange(
+  specialtyId: string,
+  from: Date,
+  to: Date,
+): Promise<AppointmentSlot[]> {
+  const fromStr = format(from, 'yyyy-MM-dd');
+  const toStr = format(to, 'yyyy-MM-dd');
+
+  const { error: ensureError } = await supabase.rpc('ensure_slots_exist_range', {
+    p_specialty_id: specialtyId,
+    p_from: fromStr,
+    p_to: toStr,
+  });
+  if (ensureError) {
+    const days = eachDayOfInterval({ start: from, end: to }).filter((d) => d.getDay() !== 0);
+    await Promise.all(
+      days.map((d) =>
+        supabase.rpc('ensure_slots_exist', {
+          p_specialty_id: specialtyId,
+          p_date: format(d, 'yyyy-MM-dd'),
+        }),
+      ),
+    );
+  }
+
+  const { data, error } = await supabase
+    .from('appointment_slots')
+    .select('id, specialty_id, slot_date, start_time, end_time, is_available')
+    .eq('specialty_id', specialtyId)
+    .gte('slot_date', fromStr)
+    .lte('slot_date', toStr)
+    .order('slot_date')
+    .order('start_time');
+
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as AppointmentSlot[]).map((slot) => ({
+    ...slot,
+    slot_date: String(slot.slot_date).slice(0, 10),
+  }));
 }
 
 export async function bookAppointment(
