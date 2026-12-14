@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   format,
   isBefore,
@@ -29,7 +29,8 @@ import {
   CloudSun,
   User,
 } from 'lucide-react';
-import { fetchSlots, fetchDoctorsBySpecialty, type DoctorInfo } from '@/lib/appointment-api';
+import { fetchSlotsInRange, fetchDoctorsBySpecialty, type DoctorInfo } from '@/lib/appointment-api';
+import { countBookableSlots, isSlotInPast } from '@/lib/slot-time';
 import type { Specialty, AppointmentSlot } from '@/types/appointment';
 import { formatSlotTime } from '@/types/appointment';
 import { format as formatDate } from 'date-fns';
@@ -110,7 +111,7 @@ const ANY_DOCTOR: Doctor = {
 export default function BookingStep2({ specialty, onSelect, onBack }: Props) {
   const [currentMonth, setCurrentMonth] = useState<Date>(new Date());
   const [date, setDate] = useState<Date | undefined>(undefined);
-  const [slots, setSlots] = useState<AppointmentSlot[]>([]);
+  const [monthSlots, setMonthSlots] = useState<AppointmentSlot[]>([]);
   const [loadingSlots, setLoadingSlots] = useState(false);
   const [slotError, setSlotError] = useState<string | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<AppointmentSlot | null>(null);
@@ -132,15 +133,32 @@ export default function BookingStep2({ specialty, onSelect, onBack }: Props) {
   }, [specialty.id]);
 
   useEffect(() => {
-    if (!date) return;
+    let ignore = false;
     setLoadingSlots(true);
     setSlotError(null);
-    setSelectedSlot(null);
-    fetchSlots(specialty.id, date)
-      .then(setSlots)
-      .catch((e: Error) => setSlotError(e.message))
-      .finally(() => setLoadingSlots(false));
-  }, [date, specialty.id]);
+    fetchSlotsInRange(specialty.id, startOfMonth(currentMonth), endOfMonth(currentMonth))
+      .then((data) => {
+        if (!ignore) setMonthSlots(data);
+      })
+      .catch((e: Error) => {
+        if (!ignore) {
+          setSlotError(e.message);
+          setMonthSlots([]);
+        }
+      })
+      .finally(() => {
+        if (!ignore) setLoadingSlots(false);
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [currentMonth, specialty.id]);
+
+  const dateKey = date ? format(date, 'yyyy-MM-dd') : null;
+  const slots = useMemo(
+    () => (dateKey ? monthSlots.filter((s) => String(s.slot_date).slice(0, 10) === dateKey) : []),
+    [monthSlots, dateKey],
+  );
 
   const morningSlots = slots.filter((s) => {
     const h = parseInt(s.start_time.split(':')[0] ?? '0', 10);
@@ -151,8 +169,13 @@ export default function BookingStep2({ specialty, onSelect, onBack }: Props) {
     return h >= 12;
   });
 
+  const selectedSlotBookable =
+    !!selectedSlot &&
+    selectedSlot.is_available &&
+    !isSlotInPast(selectedSlot.slot_date, selectedSlot.start_time);
+
   function handleContinue() {
-    if (!date || !selectedSlot) return;
+    if (!date || !selectedSlot || !selectedSlotBookable) return;
     onSelect(date, selectedSlot, selectedDoctor);
   }
 
@@ -167,6 +190,7 @@ export default function BookingStep2({ specialty, onSelect, onBack }: Props) {
   function handleSelectDate(d: Date) {
     if (isBefore(d, startOfToday()) || d.getDay() === 0) return;
     setDate(d);
+    setSelectedSlot(null);
   }
 
   const monthStart = startOfMonth(currentMonth);
@@ -321,7 +345,10 @@ export default function BookingStep2({ specialty, onSelect, onBack }: Props) {
               const isDisabled = isPast || isSunday;
               const isSelected = date && isSameDay(d, date);
               const isCurrentMonth = isSameMonth(d, currentMonth);
-              const availableSlots = Math.floor(Math.random() * 7) + 1;
+              const bookableCount = countBookableSlots(
+                monthSlots,
+                format(d, 'yyyy-MM-dd'),
+              );
 
               return (
                 <button
@@ -348,13 +375,13 @@ export default function BookingStep2({ specialty, onSelect, onBack }: Props) {
                   >
                     {format(d, 'd')}
                   </span>
-                  {!isDisabled && (
+                  {!isDisabled && !loadingSlots && (
                     <span
                       className={`text-[11.5px] font-bold leading-tight ${
                         isSelected ? 'text-white/90' : 'text-emerald-600'
                       }`}
                     >
-                      {availableSlots} giờ trống
+                      {bookableCount} giờ trống
                     </span>
                   )}
                   {isPast && !isSunday && (
@@ -423,6 +450,10 @@ export default function BookingStep2({ specialty, onSelect, onBack }: Props) {
                   Đã đầy
                 </span>
                 <span className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 bg-slate-100 border border-slate-300 rounded-sm line-through" />
+                  Đã qua
+                </span>
+                <span className="flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 bg-teal-600 rounded-sm" />
                   Đang chọn
                 </span>
@@ -447,7 +478,7 @@ export default function BookingStep2({ specialty, onSelect, onBack }: Props) {
           </button>
           <button
             type="button"
-            disabled={!selectedSlot}
+            disabled={!selectedSlotBookable}
             onClick={handleContinue}
             className="inline-flex items-center gap-2 bg-teal-600 hover:bg-teal-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white px-8 py-3 rounded-full text-[16px] font-semibold transition-all hover:-translate-y-0.5 disabled:hover:translate-y-0 min-h-[48px] cursor-pointer"
           >
@@ -520,17 +551,26 @@ function SlotGroup({ label, icon, slots, selected, onSelect }: SlotGroupProps) {
       <div className="flex flex-wrap gap-2">
         {slots.map((slot) => {
           const isSelected = selected?.id === slot.id;
+          const past = isSlotInPast(slot.slot_date, slot.start_time);
+          const disabled = !slot.is_available || past;
+          const statusLabel = !slot.is_available
+            ? 'Đầy'
+            : past
+              ? 'Qua'
+              : isSelected
+                ? 'Đang chọn'
+                : 'Còn';
           return (
             <button
               key={slot.id}
               type="button"
-              disabled={!slot.is_available}
+              disabled={disabled}
               onClick={() => onSelect(slot)}
               className={`
                 px-3 py-2 rounded-lg border-[1.5px] text-[14px] font-semibold transition-all duration-200
                 flex items-center gap-1.5 min-h-[40px] cursor-pointer
                 ${
-                  !slot.is_available
+                  disabled
                     ? 'cursor-not-allowed bg-slate-100 border-slate-200 text-slate-400 line-through'
                     : isSelected
                     ? 'border-teal-600 bg-teal-600 text-white font-bold shadow-[0_0_0_3px_rgba(13,148,136,0.2)]'
@@ -544,14 +584,14 @@ function SlotGroup({ label, icon, slots, selected, onSelect }: SlotGroupProps) {
               </span>
               <span
                 className={`text-[10px] font-bold ${
-                  !slot.is_available
+                  disabled
                     ? 'text-slate-400'
                     : isSelected
                     ? 'text-white/90'
                     : 'text-emerald-600'
                 }`}
               >
-                {slot.is_available ? (isSelected ? 'Đang chọn' : 'Còn') : 'Đầy'}
+                {statusLabel}
               </span>
             </button>
           );

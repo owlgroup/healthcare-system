@@ -8,7 +8,7 @@ vi.mock("sonner", () => ({
 }));
 
 import UploadCard from "@/components/onboarding/UploadCard";
-import { ID_IMAGE_TYPE_ERROR } from "@/lib/id-image-upload";
+import { ID_IMAGE_MAX_BYTES, ID_IMAGE_SIZE_ERROR, ID_IMAGE_TYPE_ERROR } from "@/lib/id-image-upload";
 
 function renderCard(onFileSelect = vi.fn()) {
   render(
@@ -29,7 +29,7 @@ describe("UploadCard file type validation (PAT-PRP-005)", () => {
 
   it("should show that only JPG and PNG images are allowed", () => {
     renderCard();
-    expect(screen.getByText(/Chỉ chấp nhận file ảnh \(JPG, PNG\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Chỉ chấp nhận file ảnh \(JPG, JPEG, PNG\)/)).toBeInTheDocument();
   });
 
   it("should reject a PDF selected via the file input and show a visible error", () => {
@@ -71,6 +71,22 @@ describe("UploadCard file type validation (PAT-PRP-005)", () => {
     expect(onFileSelect.mock.calls[0][0]).toBe(jpg);
     expect(toastError).not.toHaveBeenCalled();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("should reject a JPG over 10MB and show the size error (PAT-PRF-005)", () => {
+    const onFileSelect = renderCard();
+    const input = document.getElementById("identityUploadFront") as HTMLInputElement;
+    const big = new File([new Uint8Array(8)], "big.jpg", { type: "image/jpeg" });
+    Object.defineProperty(big, "size", { value: ID_IMAGE_MAX_BYTES + 1 });
+
+    fireEvent.change(input, { target: { files: [big] } });
+
+    expect(onFileSelect).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledWith(ID_IMAGE_SIZE_ERROR);
+    const popup = screen.getByRole("alertdialog");
+    expect(popup).toHaveTextContent("File quá lớn");
+    expect(popup).toHaveTextContent(ID_IMAGE_SIZE_ERROR);
+    expect(screen.getByTestId("identityUploadFront-dropzone")).toHaveTextContent(ID_IMAGE_SIZE_ERROR);
   });
 
   it("should show an eye preview after a JPG is selected", () => {
