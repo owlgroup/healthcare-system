@@ -94,7 +94,9 @@ const Signup = () => {
       }
 
       if (err.code === "EMAIL_EXISTS") {
-        setErrorMessage("Tài khoản đã tồn tại");
+        setErrorMessage(
+          "Tài khoản đã tồn tại. Vui lòng đăng nhập để tiếp tục hoặc hoàn tất hồ sơ.",
+        );
       } else if (err.code === "OTP_LOCKED") {
         setErrorMessage("Đã khóa OTP. Vui lòng thử lại sau.");
       } else if (err.code === "OTP_EXPIRED") {

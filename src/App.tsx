@@ -49,6 +49,7 @@ import { AuthProvider } from "./hooks/use-auth.tsx";
 import { PatientDobProvider } from "./hooks/usePatientDobVerification.tsx";
 import { OnboardingFormProvider } from "./hooks/useOnboardingForm";
 import ProtectedRoute from "./components/ProtectedRoute.tsx";
+import PatientProfileGuard from "./components/auth/PatientProfileGuard.tsx";
 import OnboardingLayout from "./components/onboarding/OnboardingLayout";
 import OnboardingFormPage from "./pages/OnboardingFormPage.tsx";
 import VerifyDob from "./pages/VerifyDob.tsx";
@@ -73,7 +74,11 @@ import { PermissionsProvider } from "./hooks/use-permissions.tsx";
 const queryClient = new QueryClient();
 
 function PatientRoute({ children }: { children: ReactNode }) {
-  return <ProtectedRoute requiredPortal="patient">{children}</ProtectedRoute>;
+  return (
+    <ProtectedRoute requiredPortal="patient">
+      <PatientProfileGuard>{children}</PatientProfileGuard>
+    </ProtectedRoute>
+  );
 }
 
 function RedirectClinicalLogicQuestionnaire() {
@@ -263,9 +268,11 @@ const App = () => (
               path="/onboarding"
               element={
                 <ProtectedRoute requiredPortal="patient">
-                  <OnboardingFormProvider>
-                    <OnboardingLayout />
-                  </OnboardingFormProvider>
+                  <PatientProfileGuard mode="require-onboarding">
+                    <OnboardingFormProvider>
+                      <OnboardingLayout />
+                    </OnboardingFormProvider>
+                  </PatientProfileGuard>
                 </ProtectedRoute>
               }
             >
