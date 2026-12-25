@@ -97,7 +97,8 @@ export async function requestSignupOtp(email: string): Promise<SendOtpResult> {
     if (msg.includes("already") || msg.includes("registered")) {
       throw new SignupApiError(409, {
         error: "EMAIL_EXISTS",
-        message: "Tài khoản đã tồn tại",
+        message:
+          "Tài khoản đã tồn tại. Vui lòng đăng nhập để tiếp tục hoặc hoàn tất hồ sơ.",
         suggestions: ["login", "forgot_password"],
       });
     }

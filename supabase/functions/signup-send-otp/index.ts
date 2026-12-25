@@ -53,7 +53,8 @@ Deno.serve(async (req) => {
       return jsonResponse(
         {
           error: "EMAIL_EXISTS",
-          message: "Tài khoản đã tồn tại",
+          message:
+            "Tài khoản đã tồn tại. Vui lòng đăng nhập để tiếp tục hoặc hoàn tất hồ sơ.",
           suggestions: ["login", "forgot_password"],
         },
         409,

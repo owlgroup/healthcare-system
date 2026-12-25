@@ -132,10 +132,7 @@ const OnboardingPersonal = () => {
         </div>
         <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-xs text-muted-foreground">
-            OCR sử dụng dịch vụ cục bộ{" "}
-            <code className="rounded bg-muted px-1 font-mono text-[11px]">/public/ocr/cccd</code>
-            . Đặt <code className="rounded bg-muted px-1 font-mono text-[11px]">VITE_OCR_CCCD_URL</code> nếu
-            chạy trên máy chủ khác.
+            Vui lòng tải ảnh CCCD hoặc thẻ BHYT rõ nét để hệ thống tự động nhận diện thông tin.
           </p>
           <button
             type="button"

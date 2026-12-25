@@ -28,6 +28,20 @@ vi.mock("@/hooks/useDuplicateCheck", () => ({
   }),
 }));
 
+vi.mock("@/hooks/usePatientDobVerification", () => ({
+  usePatientDobVerification: () => ({
+    isVerified: true,
+    isLoading: false,
+    requiresOnboarding: true,
+    statusError: false,
+    statusChecked: true,
+    lockSeconds: 0,
+    attemptsLeft: null,
+    refreshStatus: vi.fn().mockResolvedValue(undefined),
+    verify: vi.fn(),
+  }),
+}));
+
 vi.mock("@/lib/patient-onboarding", () => ({
   submitPatientProfile: vi.fn(),
 }));
@@ -66,8 +80,9 @@ describe("OnboardingFormPage required field markers (P01-PB-011)", () => {
     renderOnboarding();
 
     expect(labelFor("idNumber")?.textContent).toMatch(/Số CCCD\s*\*/);
-    expect(labelFor("legalFirstName")?.textContent).toMatch(/Họ \(theo giấy tờ\)\s*\*/);
-    expect(labelFor("legalLastName")?.textContent).toMatch(/Tên \(theo giấy tờ\)\s*\*/);
+    // Quy ước DB: legal_last_name = Họ, legal_first_name = Tên.
+    expect(labelFor("legalLastName")?.textContent).toMatch(/Họ \(theo giấy tờ\)\s*\*/);
+    expect(labelFor("legalFirstName")?.textContent).toMatch(/Tên \(theo giấy tờ\)\s*\*/);
     expect(labelFor("dateOfBirth")?.textContent).toMatch(/Ngày sinh\s*\*/);
     expect(labelFor("phoneNumber")?.textContent).toMatch(/Số điện thoại\s*\*/);
     expect(labelFor("emailAddress")?.textContent).toMatch(/Địa chỉ Email\s*\*/);

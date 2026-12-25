@@ -9,6 +9,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useAuth } from "@/hooks/use-auth";
 import { useCccdBhytMismatch } from "@/hooks/useCccdBhytMismatch";
 import { useOnboardingForm } from "@/hooks/useOnboardingForm";
+import { usePatientDobVerification } from "@/hooks/usePatientDobVerification";
 import { checkPatientDuplicate, logDedupAudit } from "@/lib/duplicate-check";
 import { joinCccdFullName } from "@/lib/cccd-bhyt-cross-validate";
 import {
@@ -42,6 +43,7 @@ const REQUIRED_EMPTY = CCCD_REQUIRED_EMPTY;
 const OnboardingFormPage = () => {
   const navigate = useNavigate();
   const { session } = useAuth();
+  const { refreshStatus: refreshProfileStatus } = usePatientDobVerification();
   const {
     data,
     uploadFiles,
@@ -91,8 +93,8 @@ const OnboardingFormPage = () => {
       { id: "residentialAddress", value: data.identity.residentialAddress },
       { id: "issuedDate", value: data.identity.issuedDate },
       { id: "issuer", value: data.identity.issuer },
-      { id: "legalFirstName", value: data.personal.legalFirstName },
       { id: "legalLastName", value: data.personal.legalLastName },
+      { id: "legalFirstName", value: data.personal.legalFirstName },
       { id: "dateOfBirth", value: data.personal.dateOfBirth },
     ];
     for (const field of cccdFields) {
@@ -344,6 +346,9 @@ const OnboardingFormPage = () => {
       }
 
       toast.success("Hoàn tất đăng ký hồ sơ");
+      // Làm mới trạng thái hồ sơ trước khi rời màn Tạo hồ sơ, nếu không
+      // PatientProfileGuard vẫn thấy requiresOnboarding cũ và đẩy ngược lại đây.
+      await refreshProfileStatus();
       resetForm();
       navigate("/account/personal");
     } finally {
@@ -425,11 +430,7 @@ const OnboardingFormPage = () => {
           </button>
         </div>
         <p className="mt-3 text-xs text-muted-foreground">
-          OCR sử dụng{" "}
-          <code className="rounded bg-muted px-1 font-mono text-[11px]">/public/ocr/cccd</code> và{" "}
-          <code className="rounded bg-muted px-1 font-mono text-[11px]">/public/ocr/bhyt</code>.
-          Đặt <code className="rounded bg-muted px-1 font-mono text-[11px]">VITE_OCR_CCCD_URL</code> nếu
-          cần.
+          Vui lòng tải ảnh CCCD hoặc thẻ BHYT rõ nét để hệ thống tự động nhận diện thông tin.
         </p>
       </section>
 
@@ -486,18 +487,7 @@ const OnboardingFormPage = () => {
         <h2 className="mb-4 text-lg font-semibold text-foreground">Thông tin cá nhân</h2>
         <div className="grid gap-4 md:grid-cols-2">
           <div>
-            <label htmlFor="legalFirstName" className={labelClass}>Họ (theo giấy tờ)<RequiredStar /></label>
-            <input
-              id="legalFirstName" type="text"
-              value={data.personal.legalFirstName}
-              onChange={(e) => { clearFieldError("legalFirstName"); updatePersonal({ legalFirstName: e.target.value }); }}
-              className={`${fieldClass} ${cccdBhytResult.nameMismatch || fieldErrors.legalFirstName ? fieldErrorClass : ""}`}
-              placeholder="Nhập đúng như trên giấy tờ"
-            />
-            <FieldErr msg={fieldErrors.legalFirstName} />
-          </div>
-          <div>
-            <label htmlFor="legalLastName" className={labelClass}>Tên (theo giấy tờ)<RequiredStar /></label>
+            <label htmlFor="legalLastName" className={labelClass}>Họ (theo giấy tờ)<RequiredStar /></label>
             <input
               id="legalLastName" type="text"
               value={data.personal.legalLastName}
@@ -506,6 +496,17 @@ const OnboardingFormPage = () => {
               placeholder="Nhập đúng như trên giấy tờ"
             />
             <FieldErr msg={fieldErrors.legalLastName} />
+          </div>
+          <div>
+            <label htmlFor="legalFirstName" className={labelClass}>Tên (theo giấy tờ)<RequiredStar /></label>
+            <input
+              id="legalFirstName" type="text"
+              value={data.personal.legalFirstName}
+              onChange={(e) => { clearFieldError("legalFirstName"); updatePersonal({ legalFirstName: e.target.value }); }}
+              className={`${fieldClass} ${cccdBhytResult.nameMismatch || fieldErrors.legalFirstName ? fieldErrorClass : ""}`}
+              placeholder="Nhập đúng như trên giấy tờ"
+            />
+            <FieldErr msg={fieldErrors.legalFirstName} />
           </div>
           <div>
             <label htmlFor="dateOfBirth" className={labelClass}>Ngày sinh<RequiredStar /></label>

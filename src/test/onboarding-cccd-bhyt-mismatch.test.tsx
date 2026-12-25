@@ -28,6 +28,20 @@ vi.mock("@/hooks/useDuplicateCheck", () => ({
   }),
 }));
 
+vi.mock("@/hooks/usePatientDobVerification", () => ({
+  usePatientDobVerification: () => ({
+    isVerified: true,
+    isLoading: false,
+    requiresOnboarding: true,
+    statusError: false,
+    statusChecked: true,
+    lockSeconds: 0,
+    attemptsLeft: null,
+    refreshStatus: vi.fn().mockResolvedValue(undefined),
+    verify: vi.fn(),
+  }),
+}));
+
 vi.mock("@/lib/patient-onboarding", () => ({
   submitPatientProfile: vi.fn(),
 }));
